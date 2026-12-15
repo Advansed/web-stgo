@@ -6,24 +6,24 @@ import {
   mapOutline, peopleOutline, personOutline, refreshOutline, searchOutline,
   locateOutline, arrowForwardOutline, calendarOutline, removeOutline,
 } from 'ionicons/icons';
-import { useInvoices } from '../../Store/invoiceStore';
+import { invoiceKey, sameInvoice, useInvoices } from '../../Store/invoiceStore';
 import { useToken } from '../../Store/loginStore';
 import { useWorkers } from '../../Store/navigationStore';
 import Maps, { MapLoadState, MapMetrics, workerLocationLabel } from '../Maps/Maps';
 import CreateInvoiceModal from './components/CreateInvoiceModal';
 import InvoiceItem from './components/InvoiceList/InvoiceItem';
-import { InvoiceFilter, formatDeadline, invoiceAddress, invoiceStatus, isInvoiceOverdue, matchesInvoiceFilter, matchesInvoiceSearch, matchesInvoiceWorker } from './invoicePresentation';
+import { InvoiceFilter, formatDeadline, invoiceAddress, invoiceGroup, invoiceStatus, isInvoiceOverdue, matchesInvoiceFilter, matchesInvoiceSearch, matchesInvoiceWorker } from './invoicePresentation';
 import styles from './components/InvoiceList/InvoiceList.module.css';
 
 type ModalMode = 'none' | 'view' | 'create';
-type InvoiceNavigationState = { openInvoiceId?: string };
+type InvoiceNavigationState = { openInvoiceId?: string; openLicId?: string };
 type ViewMode = 'list' | 'map' | 'workers';
 
 const FILTERS: { key: InvoiceFilter; label: string }[] = [
-  { key: 'all', label: 'Все' },
-  { key: 'open', label: 'Открытые' },
-  { key: 'overdue', label: 'Просроченные' },
-  { key: 'completed', label: 'Завершённые' },
+  { key: 'new', label: 'Новые' },
+  { key: 'work', label: 'В работе' },
+  { key: 'completed', label: 'Завершенные' },
+  { key: 'other', label: 'Прочие' },
 ];
 
 const localDay = () => {
@@ -49,12 +49,13 @@ const clampPane = (value: number, min: number, max: number) =>
 const Invoices: React.FC = () => {
   const history = useHistory<InvoiceNavigationState>();
   const openInvoiceId = history.location.state?.openInvoiceId;
+  const openLicId = history.location.state?.openLicId;
   const { data: invoices, loading, loaded, error, loadInvoices } = useInvoices();
   const { token } = useToken();
   const { workers } = useWorkers();
 
   const [query, setQuery] = useState('');
-  const [filter, setFilter] = useState<InvoiceFilter>('all');
+  const [filter, setFilter] = useState<InvoiceFilter>('new');
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [view, setView] = useState<ViewMode>('list');
   const [mapStatus, setMapStatus] = useState<MapLoadState>('loading');
@@ -119,24 +120,26 @@ const Invoices: React.FC = () => {
 
   useEffect(() => {
     if (!openInvoiceId || loading || !loaded) return;
-    const target = invoices.find((invoice: any) => invoice.id === openInvoiceId || invoice.Ссылка === openInvoiceId);
+    const target = invoices.find((invoice: any) => sameInvoice(invoice, { id: openInvoiceId, lic_id: openLicId }));
     if (!target) return;
     setSelected(target);
     setMode('view');
     history.replace('/invoices', {});
-  }, [openInvoiceId, loading, loaded, invoices, history]);
+  }, [openInvoiceId, openLicId, loading, loaded, invoices, history]);
 
   const selectedInvoice = useMemo(() => {
     if (!selected) return null;
-    return invoices.find((invoice: any) => invoice.id === selected.id || invoice.Ссылка === selected.id) || selected;
+    return invoices.find((invoice: any) => sameInvoice(invoice, selected)) || selected;
   }, [invoices, selected]);
 
-  const counts = useMemo(() => ({
-    all: invoices.length,
-    open: invoices.filter((invoice: any) => invoiceStatus(invoice).open).length,
-    overdue: invoices.filter((invoice: any) => isInvoiceOverdue(invoice, today)).length,
-    completed: invoices.filter((invoice: any) => invoiceStatus(invoice).completed).length,
-  }), [invoices, today]);
+  const counts = useMemo(() => {
+    const next = { new: 0, work: 0, completed: 0, other: 0, overdue: 0 };
+    for (const invoice of invoices) {
+      next[invoiceGroup(invoice)] += 1;
+      if (isInvoiceOverdue(invoice, today)) next.overdue += 1;
+    }
+    return next;
+  }, [invoices, today]);
 
   const selectedWorker = useMemo(
     () => workers.find((worker: any) => String(worker.id) === selectedWorkerId) || null,
@@ -177,17 +180,15 @@ const Invoices: React.FC = () => {
   };
 
   useEffect(() => {
-    if (mapSelection && !visibleInvoices.some((invoice: any) => invoice.id === mapSelection.id)) setMapSelection(null);
+    if (mapSelection && !visibleInvoices.some((invoice: any) => sameInvoice(invoice, mapSelection))) setMapSelection(null);
   }, [visibleInvoices, mapSelection]);
 
-  const filterLabel = FILTERS.find((item) => item.key === filter)?.label || 'Все';
+  const filterLabel = FILTERS.find((item) => item.key === filter)?.label || 'Новые';
   const resultLabel = initialLoading
     ? 'Загружаем заявки'
     : isUnavailable
       ? 'Данные недоступны'
-      : query || filter !== 'all' || selectedWorker
-        ? `Найдено: ${visibleInvoices.length} из ${invoices.length}${selectedWorker ? ` · ${selectedWorker.name || 'Сотрудник'}` : ''}`
-        : `Всего заявок: ${invoices.length}`;
+      : `Найдено: ${visibleInvoices.length} из ${invoices.length}${selectedWorker ? ` · ${selectedWorker.name || 'Сотрудник'}` : ''}`;
 
   return (
     <main className={`${styles.workspace} ${view === 'map' ? styles.mapWorkspace : ''}`}>
@@ -231,14 +232,14 @@ const Invoices: React.FC = () => {
                 </div>
                 <button
                   type="button"
-                  className={`${styles.filterToggle} ${filter !== 'all' ? styles.filterToggleActive : ''}`}
+                  className={`${styles.filterToggle} ${styles.filterToggleActive}`}
                   onClick={() => setFiltersOpen((open) => !open)}
                   aria-expanded={filtersOpen}
                   aria-controls="invoice-filters"
                   aria-label={`Фильтры. Сейчас: ${filterLabel}`}
                 >
                   <IonIcon icon={filterOutline} aria-hidden="true" />
-                  <span>{filter === 'all' ? 'Фильтры' : filterLabel}</span>
+                  <span>{filterLabel}</span>
                 </button>
                 <button className={styles.mobileRefresh} type="button" onClick={refresh} disabled={loading || !token} aria-label={loading ? 'Обновление заявок' : 'Обновить заявки'}>
                   <IonIcon icon={refreshOutline} aria-hidden="true" />
@@ -255,12 +256,11 @@ const Invoices: React.FC = () => {
                     aria-pressed={filter === item.key}
                   >{item.label}<span>{counts[item.key]}</span></button>)}
                 </div>
-                {filter !== 'all' && <button className={styles.resetFilter} type="button" onClick={() => { setFilter('all'); setFiltersOpen(false); }}>Сбросить</button>}
               </div>
 
               <div className={styles.resultBar} aria-live="polite">
                 <strong>{resultLabel}</strong>
-                {filter === 'all' && !query && counts.overdue > 0 && !isUnavailable && <span className={styles.overdueCount}>Просрочено: {counts.overdue}</span>}
+                {!query && counts.overdue > 0 && !isUnavailable && <span className={styles.overdueCount}>Просрочено: {counts.overdue}</span>}
               </div>
             </div>
 
@@ -273,18 +273,18 @@ const Invoices: React.FC = () => {
               ) : !isUnavailable && visibleInvoices.length > 0 ? (
                 <div className={styles.invoiceList}>
                   {visibleInvoices.map((invoice: any) => <InvoiceItem
-                    key={invoice.id || invoice.Ссылка}
+                    key={invoiceKey(invoice)}
                     invoice={invoice}
                     onSelect={selectInvoice}
-                    isSelected={selected?.id === invoice.id && mode === 'view'}
+                    isSelected={mode === 'view' && !!selected && sameInvoice(selected, invoice)}
                     today={today}
                   />)}
                 </div>
               ) : !isUnavailable && (
                 <div className={styles.emptyState}>
-                  <strong>{query ? 'По запросу ничего не найдено' : selectedWorker ? `Нет заявок у ${selectedWorker.name || 'сотрудника'}` : filter !== 'all' ? 'Нет заявок с выбранным фильтром' : 'Заявок пока нет'}</strong>
-                  <p>{query ? 'Проверьте номер, адрес или описание.' : selectedWorker ? 'Выберите другого сотрудника или снимите фильтр.' : filter !== 'all' ? 'Попробуйте другой статус или покажите все заявки.' : 'Новые заявки появятся здесь после загрузки из системы.'}</p>
-                  {query ? <button type="button" onClick={() => setQuery('')}>Очистить поиск</button> : selectedWorker ? <button type="button" onClick={() => setSelectedWorkerId('')}>Сбросить сотрудника</button> : filter !== 'all' ? <button type="button" onClick={() => setFilter('all')}>Сбросить фильтр</button> : null}
+                  <strong>{query ? 'По запросу ничего не найдено' : selectedWorker ? `Нет заявок у ${selectedWorker.name || 'сотрудника'}` : `Нет заявок в группе «${filterLabel}»`}</strong>
+                  <p>{query ? 'Проверьте номер, адрес или описание.' : selectedWorker ? 'Выберите другого сотрудника или снимите фильтр.' : 'Выберите другую группу.'}</p>
+                  {query ? <button type="button" onClick={() => setQuery('')}>Очистить поиск</button> : selectedWorker ? <button type="button" onClick={() => setSelectedWorkerId('')}>Сбросить сотрудника</button> : null}
                 </div>
               )}
             </div>
@@ -302,10 +302,10 @@ const Invoices: React.FC = () => {
             <div className={styles.panelHeader}>
               <div className={styles.mapHeading}>
                 <strong>Карта заявок</strong>
-                <span>{isUnavailable ? 'Данные недоступны' : `На карте: ${mapMetrics.plotted} из ${visibleInvoices.length}`}{(filter !== 'all' || query || selectedWorker) && <b className={styles.mapAppliedFilter}> · {[filter !== 'all' ? filterLabel : '', query ? 'Поиск' : '', selectedWorker?.name || ''].filter(Boolean).join(' · ')}</b>}</span>
+                <span>{isUnavailable ? 'Данные недоступны' : `На карте: ${mapMetrics.plotted} из ${visibleInvoices.length}`}<b className={styles.mapAppliedFilter}> · {[filterLabel, query ? 'Поиск' : '', selectedWorker?.name || ''].filter(Boolean).join(' · ')}</b></span>
               </div>
               <div className={styles.mapHeaderActions}>
-                {filter !== 'all' && <span className={styles.mapFilterIndicator}>{filterLabel}</span>}
+                <span className={styles.mapFilterIndicator}>{filterLabel}</span>
                 {query && <span className={styles.mapFilterIndicator}>Поиск</span>}
                 {selectedWorker && <span className={styles.mapFilterIndicator}>{selectedWorker.name || 'Сотрудник'}</span>}
                 <button className={styles.mapListAction} type="button" onClick={() => setView('list')} aria-label="К списку заявок">К списку</button>
@@ -318,7 +318,7 @@ const Invoices: React.FC = () => {
               <Maps
                 invoices={visibleInvoices}
                 workers={mapWorkers}
-                selectedId={mapSelection?.id}
+                selectedId={mapSelection ? invoiceKey(mapSelection) : null}
                 onSelectInvoice={setMapSelection}
                 onStatusChange={setMapStatus}
                 onMetricsChange={setMapMetrics}
@@ -334,8 +334,8 @@ const Invoices: React.FC = () => {
                 <div className={styles.mapOverlay} role="status">
                   <IonIcon icon={mapOutline} aria-hidden="true" />
                   <strong>Нет заявок для отображения</strong>
-                  <span>{query ? 'Измените или очистите поиск в списке.' : selectedWorker ? `Нет заявок у ${selectedWorker.name || 'сотрудника'}.` : filter !== 'all' ? 'Сбросьте фильтр в списке заявок.' : 'Когда появятся заявки, их расположение будет показано здесь.'}</span>
-                  {(query || filter !== 'all' || selectedWorker) && <button type="button" onClick={() => setView('list')}>К списку заявок</button>}
+                  <span>{query ? 'Измените или очистите поиск в списке.' : selectedWorker ? `Нет заявок у ${selectedWorker.name || 'сотрудника'}.` : `В группе «${filterLabel}» заявок нет.`}</span>
+                  <button type="button" onClick={() => setView('list')}>К списку заявок</button>
                 </div>
               ) : mapStatus !== 'ready' || initialLoading || isUnavailable ? (
                 <div className={styles.mapOverlay} role="status">
@@ -349,7 +349,7 @@ const Invoices: React.FC = () => {
               ) : null}
               {mapStatus === 'ready' && mapMetrics.pending === 0 && mapMetrics.unlocated > 0 && visibleInvoices.length > 0 &&
                 <p className={styles.mapNotice}>У части заявок нет координат · {mapMetrics.unlocated}</p>}
-              {mapStatus === 'ready' && mapSelection && visibleInvoices.some((invoice: any) => invoice.id === mapSelection.id) &&
+              {mapStatus === 'ready' && mapSelection && visibleInvoices.some((invoice: any) => sameInvoice(invoice, mapSelection)) &&
                 <div className={styles.mapPreview} role="group" aria-label={`Выбрана заявка № ${mapSelection.number || 'без номера'}`}>
                   <div className={styles.mapPreviewTop}>
                     <strong>№ {mapSelection.number || 'Без номера'}</strong>

@@ -32,6 +32,28 @@ interface   SetInvoicePayload {
   serv_id?:         string;
 }
 
+export const invoiceRefId = (invoice: any): string =>
+  String(invoice?.id || invoice?.Ссылка || '').trim();
+
+export const invoiceLicId = (invoice: any): string =>
+  String(invoice?.lic_id || invoice?.Lic_id || invoice?.licId || '').trim();
+
+export const invoiceKey = (invoice: any): string => {
+  const id = invoiceRefId(invoice);
+  const lic = invoiceLicId(invoice);
+  return lic ? `${id}|${lic}` : id;
+};
+
+export const sameInvoice = (left: any, right: any): boolean => {
+  const leftId = invoiceRefId(left);
+  const rightId = invoiceRefId(right);
+  if (!leftId || leftId !== rightId) return false;
+  const leftLic = invoiceLicId(left);
+  const rightLic = invoiceLicId(right);
+  if (leftLic && rightLic) return leftLic === rightLic;
+  return true;
+};
+
 export interface   SetInvoiceOverrides {
   lic_id?:          string;
   lic?:             string;
@@ -59,6 +81,7 @@ export interface   SetInvoiceOverrides {
 // 2. STORE (Zustand)
 // ============================================================
 let loadInvoicesInFlight:     Promise<any> | null = null;
+let loadInvoicesSeq = 0;
 let loadInvoicesToken:        string | null = null;
 
 interface InvoicesStore {
@@ -71,7 +94,7 @@ interface InvoicesStore {
   updateItem:                 (updates: Partial<any>) => void;
   loadInvoices:               (token: string, force?: boolean) => Promise<any>;
   applyRemoteInvoices:        (res: any) => void;
-  assignWorker:               (token: string, invoiceId: string, workerObj: any) => Promise<any>;
+  assignWorker:               (token: string, invoiceId: string, workerObj: any, licId?: string) => Promise<any>;
 }
 
 export const useInvoicesStore = create<InvoicesStore>()(
@@ -89,7 +112,7 @@ export const useInvoicesStore = create<InvoicesStore>()(
       updateItem:             (updates) => {
         const currentData = get().data;
         const newData = currentData.map((inv: any) => {
-          if (inv.id === updates.id || inv.Ссылка === updates.id) {
+          if (sameInvoice(inv, updates)) {
             return { ...inv, ...updates };
           }
           return inv;
@@ -101,12 +124,14 @@ export const useInvoicesStore = create<InvoicesStore>()(
         if (!force && loadInvoicesInFlight && loadInvoicesToken === token) {
           return loadInvoicesInFlight;
         }
+        const seq = ++loadInvoicesSeq;
         loadInvoicesToken = token;
         loadInvoicesInFlight = (async () => {
           set({ loading: true, error: null });
           try {
             const res = await getInvoices(token);
             const read = readInvoiceList(res);
+            if (seq !== loadInvoicesSeq) return read.parsed.success !== undefined ? read.parsed : res;
             if (read.ok) {
               set({ data: read.list, loading: false, loaded: true, error: null });
             } else {
@@ -115,11 +140,13 @@ export const useInvoicesStore = create<InvoicesStore>()(
             return read.parsed.success !== undefined ? read.parsed : res;
           } catch (e) {
             console.error(e);
-            set({ loading: false, error: 'Проверьте соединение и повторите попытку.' });
+            if (seq === loadInvoicesSeq) set({ loading: false, error: 'Проверьте соединение и повторите попытку.' });
             return { success: false, message: 'Ошибка сети' };
           } finally {
-            loadInvoicesInFlight = null;
-            loadInvoicesToken = null;
+            if (seq === loadInvoicesSeq) {
+              loadInvoicesInFlight = null;
+              loadInvoicesToken = null;
+            }
           }
         })();
         return loadInvoicesInFlight;
@@ -131,11 +158,10 @@ export const useInvoicesStore = create<InvoicesStore>()(
         set({ data: read.list, loaded: true, error: null });
       },
 
-      assignWorker:           async (token, invoiceId, workerObj) => {
+      assignWorker:           async (token, invoiceId, workerObj, licId) => {
         try {
-          const invoice = get().data.find(
-            (inv: any) => inv.id === invoiceId || inv.Ссылка === invoiceId
-          );
+          const target = { id: invoiceId, lic_id: licId };
+          const invoice = get().data.find((inv: any) => sameInvoice(inv, target));
           if (!invoice) {
             return { success: false, message: 'Заявка не найдена' };
           }
@@ -146,7 +172,7 @@ export const useInvoicesStore = create<InvoicesStore>()(
           if (res.success || isApiOk(res)) {
             const currentData = get().data;
             const newData = currentData.map((inv: any) => {
-              if (inv.id === invoiceId || inv.Ссылка === invoiceId) {
+              if (sameInvoice(inv, target)) {
                 return {
                   ...inv,
                   worker: workerObj,
@@ -211,9 +237,8 @@ export const useInvoices      = () => {
       token: string,
       overrides: SetInvoiceOverrides = {}
   ): Promise<ApiActionResult>  => {
-      const invoiceId = invoice?.id || invoice?.Ссылка;
       const stored = useInvoicesStore.getState().data.find(
-        (inv: any) => inv.id === invoiceId || inv.Ссылка === invoiceId
+        (inv: any) => sameInvoice(inv, invoice)
       );
       const merged = { ...stored, ...invoice };
       merged.lic_id = extractLicId(invoice, overrides) || extractLicId(stored) || extractLicId(merged);
@@ -333,6 +358,8 @@ const mapWorksPayload         = (works: any[]) =>
     work_id: String(row.work_id || ''),
     work: String(row.work || ''),
     equipment: String(row.equipment || ''),
+    counter_id: String(row.counter_id || ''),
+    counter: String(row.counter || ''),
     amount: Number(row.amount) || 1,
     price: Number(row.price) || 0,
     sum: Number(row.sum) || 0,
@@ -533,9 +560,12 @@ const normalizeInvoice        = (inv: any) => {
 const readInvoiceList = (res: any): { ok: boolean; list: any[]; parsed: any } => {
   const parsed = parseJsonDataField(res);
   const ok = Boolean(isApiOk(parsed) || parsed.success || isApiOk(res) || res?.success);
+  const list = ok
+    ? asInvoiceList(parsed.data ?? res?.data).map(normalizeInvoice)
+    : [];
   return {
     ok,
-    list: ok ? asInvoiceList(parsed.data ?? res?.data).map(normalizeInvoice) : [],
+    list,
     parsed,
   };
 };

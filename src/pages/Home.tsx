@@ -3,11 +3,12 @@ import { IonIcon } from '@ionic/react';
 import { arrowForwardOutline, arrowUpOutline, calendarOutline, chevronDownOutline, documentTextOutline, logOutOutline, mapOutline, refreshOutline } from 'ionicons/icons';
 import { useHistory } from 'react-router-dom';
 import { useLoginStore, useUser, useToken } from '../Store/loginStore';
-import { useInvoices } from '../Store/invoiceStore';
+import { invoiceKey, useInvoices } from '../Store/invoiceStore';
 import styles from './Home.module.css';
 
 interface HomeInvoice {
   id?: string;
+  lic_id?: string;
   number?: string;
   date?: string;
   plan_date?: string;
@@ -131,7 +132,7 @@ const Home: React.FC = () => {
         : 'Активных заявок нет. Новые появятся здесь после загрузки.';
 
   const openInvoice = (invoice: HomeInvoice) => {
-    if (invoice.id) history.push('/invoices', { openInvoiceId: invoice.id });
+    if (invoice.id) history.push('/invoices', { openInvoiceId: invoice.id, openLicId: invoice.lic_id });
     else history.push('/invoices');
   };
 
@@ -215,7 +216,7 @@ const Home: React.FC = () => {
                 {queue.map((invoice) => {
                   const due = String(invoice.plan_date || '').slice(0, 10);
                   const overdue = Boolean(due && due < today);
-                  return <button className={styles.queueItem} type="button" onClick={() => openInvoice(invoice)} key={invoice.id || invoice.number} aria-label={"Открыть заявку № " + (invoice.number || "без номера")}>
+                  return <button className={styles.queueItem} type="button" onClick={() => openInvoice(invoice)} key={invoiceKey(invoice) || invoice.number} aria-label={"Открыть заявку № " + (invoice.number || "без номера")}>
                     <div className={styles.queueNumber}><span className={overdue ? styles.overdueDot : styles.normalDot} />Заявка № {invoice.number || 'без номера'}</div>
                     <strong>{invoice.address || invoice.description || 'Адрес не указан'}</strong>
                     <div className={styles.queueMeta}><span>{invoice.status || 'Статус не указан'}</span>{due && <span className={overdue ? styles.queueOverdue : undefined}>{overdue ? 'Срок прошёл · ' : 'Срок · '}{shortDate(invoice.plan_date)}</span>}</div>
@@ -238,7 +239,7 @@ const Home: React.FC = () => {
             <section className={styles.recentSection} aria-labelledby="recent-title">
               <div className={styles.sectionHeading}><div><span className={styles.sectionKicker}>ИСТОРИЯ</span><h2 id="recent-title">Недавние заявки</h2></div></div>
               {showLoading ? <div className={styles.recentSkeleton} aria-label="Загрузка списка" /> : recent.length > 0 ? (
-                <ul className={styles.recentList}>{recent.map((invoice) => <li key={invoice.id || invoice.number}><span className={styles.recentPin} /><div><strong>№ {invoice.number || 'без номера'}</strong><span>{invoice.status || 'Статус не указан'}</span></div><time dateTime={invoice.date}>{shortDate(invoice.date)}</time></li>)}</ul>
+                <ul className={styles.recentList}>{recent.map((invoice) => <li key={invoiceKey(invoice) || invoice.number}><span className={styles.recentPin} /><div><strong>№ {invoice.number || 'без номера'}</strong><span>{invoice.status || 'Статус не указан'}</span></div><time dateTime={invoice.date}>{shortDate(invoice.date)}</time></li>)}</ul>
               ) : <p className={styles.recentEmpty}>{dataUnavailable ? 'Данные временно недоступны.' : 'Заявок пока нет.'}</p>}
             </section>
           </aside>

@@ -2,21 +2,23 @@ import { useCallback }        from 'react';
 import { useInvoices, 
     useInvoicesStore, 
     saveInvoice, 
+    sameInvoice,
+    invoiceLicId,
     SetInvoiceOverrides }     from '../../Store/invoiceStore';
 import { useToken }           from '../../Store/loginStore';
 import { useToast }           from '../Toast';
 import { formatInvoiceDate }  from '../../utils/format';
 
-const findInvoice   = (invoices: any[], id: string) =>
-  invoices.find((inv: any) => inv.id === id || inv.Ссылка === id);
+const findInvoice   = (invoices: any[], target: any) =>
+  invoices.find((inv: any) => sameInvoice(inv, target));
 
 const patchInvoiceInList = (
   invoices: any[],
-  id: string,
+  target: any,
   patch: Record<string, any>
 ) =>
   invoices.map((inv: any) =>
-    inv.id === id || inv.Ссылка === id ? { ...inv, ...patch } : inv
+    sameInvoice(inv, target) ? { ...inv, ...patch } : inv
   );
 
 export const useHook = () => {
@@ -61,7 +63,7 @@ export const useHook = () => {
       localPatch: Record<string, any>,
       successMessage: string
     ) => {
-      const invoice = findInvoice(invoices, id);
+      const invoice = findInvoice(invoices, { id, lic_id: overrides.lic_id });
       if (!invoice) {
         toast.error('Заявка не найдена');
         return { success: false, message: 'Заявка не найдена' };
@@ -73,9 +75,10 @@ export const useHook = () => {
 
       const res = await saveInvoice(invoice, token, overrides);
       if (res.success) {
-        const jarr = patchInvoiceInList(invoices, id, localPatch);
+        const saved = { id: invoice.id, lic_id: invoiceLicId(invoice), ...localPatch };
+        const jarr = patchInvoiceInList(invoices, invoice, localPatch);
         setData(jarr);
-        useInvoicesStore.getState().updateItem({ id, ...localPatch });
+        useInvoicesStore.getState().updateItem(saved);
         toast.success(successMessage);
       } else {
         toast.error(res.message || 'Ошибка сохранения');

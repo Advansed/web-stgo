@@ -863,7 +863,7 @@
 .newInvoicePicker { width: 100%; min-height: 54px; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 13px; border: 1px solid #aecbda; border-radius: 10px; background: #fff; color: var(--stng-brand-deep); text-align: left; font: inherit; cursor: pointer; }
 .newInvoicePicker > span { min-width: 0; display: grid; gap: 2px; }
 .newInvoicePicker small { color: var(--stng-text-muted); font-size: 11px; font-weight: 650; }
-.newInvoicePicker strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 750; }
+.newInvoicePicker strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 750; }
 .newInvoicePicker em { color: var(--stng-text-muted); font-size: 12px; font-style: normal; }
 .newInvoicePicker ion-icon { flex: 0 0 auto; color: var(--stng-brand-blue); font-size: 19px; }
 .newInvoicePicker:hover { border-color: var(--stng-brand-blue); background: #f8fcfd; }
@@ -977,9 +977,22 @@
 .worksSectionHeading h3 { margin: 0; color: var(--stng-brand-deep); font-size: 15px; font-weight: 800; }
 .worksSectionHeading > span { flex: 0 0 auto; color: var(--stng-text-muted); font-size: 12px; font-weight: 650; }
 .worksEquipmentList { display: flex; flex-wrap: wrap; gap: 8px; }
-.worksEquipmentItem { min-height: 40px; display: flex; align-items: center; gap: 8px; padding: 8px 11px; border: 1px solid #c6dce8; border-radius: 9px; background: #f2f8fb; color: var(--stng-brand-deep); font-size: 12px; }
+.worksEquipmentItem { min-height: 44px; display: flex; align-items: center; gap: 8px; padding: 8px 11px; border: 1px solid #c6dce8; border-radius: 9px; background: #f2f8fb; color: var(--stng-brand-deep); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
+.worksEquipmentItem:hover { border-color: #7eb4cb; background: #e7f3f8; }
+.worksEquipmentItem:focus-visible { outline: 3px solid var(--stng-focus); outline-offset: 2px; }
 .worksEquipmentItem ion-icon { color: var(--stng-brand-blue); font-size: 16px; }
 .worksEquipmentItem strong { font-weight: 700; }
+.deviceDetailOverlay { position: fixed; inset: 0; z-index: 12000; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(16, 34, 83, .46); }
+.deviceDetail { width: min(440px, 100%); max-height: min(560px, 86vh); display: flex; flex-direction: column; gap: 14px; padding: 18px 18px 16px; overflow: auto; border-radius: 16px; background: #fff; box-shadow: 0 18px 40px rgba(16, 34, 83, .28); }
+.deviceDetailHead { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.deviceDetailHead p { margin: 0 0 4px; color: var(--stng-brand-blue); font-size: 10px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
+.deviceDetailHead h2 { margin: 0; color: var(--stng-brand-deep); font-size: 18px; line-height: 1.3; overflow-wrap: anywhere; }
+.deviceDetailFacts { margin: 0; display: grid; gap: 10px; }
+.deviceDetailFacts div { display: grid; gap: 2px; }
+.deviceDetailFacts dt { color: var(--stng-text-muted); font-size: 11px; font-weight: 650; }
+.deviceDetailFacts dd { margin: 0; color: var(--stng-brand-deep); font-size: 14px; font-weight: 750; overflow-wrap: anywhere; }
+.deviceDetailEmpty, .deviceDetailNote { margin: 0; color: var(--stng-text-muted); font-size: 13px; line-height: 1.45; }
+.deviceDetailNote { padding: 10px 12px; border-radius: 10px; background: var(--stng-status-hold-bg); color: var(--stng-status-hold-text); }
 .worksEquipmentEmpty, .worksNotice { margin: 0; padding: 11px 12px; border: 1px solid #cbdde7; border-radius: 9px; background: #f6fafc; color: var(--stng-text-muted); font-size: 12px; line-height: 1.45; }
 .worksNotice { margin-bottom: 12px; }
 .worksValidation { margin-bottom: 12px; padding: 10px 12px; border-radius: 9px; background: #fff2f1; }
@@ -999,7 +1012,7 @@
 .worksRowPicker, .worksRowEquipment, .worksRowQuantity, .worksRowAmount { min-width: 0; display: grid; gap: 6px; }
 .worksControlLabel { color: var(--stng-brand-deep); font-size: 11px; font-weight: 750; }
 .worksControlLabel b { color: var(--stng-danger); }
-.worksPickerButton, .worksRowEquipment select, .worksEquipmentValue, .worksRowQuantity input, .worksRowAmount strong { box-sizing: border-box; min-width: 0; width: 100%; min-height: 46px; display: flex; align-items: center; padding: 9px 10px; border: 1px solid #afcddd; border-radius: 9px; background: #fff; color: var(--stng-brand-deep); font: inherit; font-size: 12px; font-weight: 700; }
+.worksPickerButton, .worksRowEquipment select, .worksRowEquipment input, .worksEquipmentValue, .worksRowQuantity input, .worksRowAmount strong { box-sizing: border-box; min-width: 0; width: 100%; min-height: 46px; display: flex; align-items: center; padding: 9px 10px; border: 1px solid #afcddd; border-radius: 9px; background: #fff; color: var(--stng-brand-deep); font: inherit; font-size: 12px; font-weight: 700; }
 .worksPickerButton { justify-content: space-between; gap: 7px; text-align: left; cursor: pointer; }
 .worksPickerButton span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .worksPickerButton ion-icon { flex: 0 0 auto; color: var(--stng-brand-blue); font-size: 16px; }
@@ -1017,7 +1030,7 @@
 .worksTotal { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-top: 13px; padding-top: 13px; border-top: 1px solid var(--stng-border); color: var(--stng-text-muted); font-size: 12px; }
 .worksTotal strong { color: var(--stng-brand-deep); font-size: 17px; font-weight: 800; }
 .worksTabError { border: 1px solid #e0aaa5; background: #fff0ee !important; color: var(--stng-danger) !important; }
-.createInvoiceNew :is(.worksAdd, .worksRowDelete, .worksPickerButton, .worksRowEquipment select, .worksRowQuantity input, .worksPickerMenu input, .worksPickerMenu button):focus-visible { outline: 3px solid var(--stng-focus); outline-offset: 2px; }
+.createInvoiceNew :is(.worksAdd, .worksRowDelete, .worksPickerButton, .worksRowEquipment select, .worksRowEquipment input, .worksRowQuantity input, .worksPickerMenu input, .worksPickerMenu button):focus-visible { outline: 3px solid var(--stng-focus); outline-offset: 2px; }
 @media (max-width: 860px) {
   .worksWorkspaceIntro { align-items: stretch; flex-direction: column; padding: 16px; }
   .worksAdd { align-self: stretch; }

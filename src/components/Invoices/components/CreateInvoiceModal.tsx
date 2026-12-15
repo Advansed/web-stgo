@@ -10,13 +10,13 @@ import {
 } from 'ionicons/icons';
 
 import { getLic, WorkType } from '../../../Store/api';
-import { saveInvoice } from '../../../Store/invoiceStore';
+import { saveInvoice, useInvoicesStore } from '../../../Store/invoiceStore';
 import { useToken } from '../../../Store/loginStore';
 import { useWorksStore } from '../../../Store/worksStore';
 import { useLicsStore } from '../../../Store/licsStore';
 import { useToast } from '../../Toast';
 import { getDisplayAddress } from '../../../utils/format';
-import { formatDeadline, invoiceStatus, isInvoiceOverdue } from '../invoicePresentation';
+import { formatDeadline, invoiceExecutor, invoiceStatus, isInvoiceOverdue } from '../invoicePresentation';
 
 import { AddressSuggestions } from 'react-dadata';
 import type { DaDataAddressSuggestion } from 'react-dadata';
@@ -27,6 +27,8 @@ import FindLics from '../../Lics/components/FindLic/FindLics';
 import './CreateInvoiceModal.css';
 
 const DADATA_TOKEN = '50bfb3453a528d091723900fdae5ca5a30369832';
+
+const sameGuid = (left: string, right: string) => left.trim().toLowerCase() === right.trim().toLowerCase();
 
 const toCoord = (raw: any): number => {
   if (raw == null || raw === '') return 0;
@@ -62,16 +64,54 @@ const vatFromSum = (sum: number) =>
 const money = (n: number) =>
   Number(n || 0).toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-const equipLabel = (eq: any) =>
-  String(eq?.model || eq?.name || eq?.number || eq?.code || '').trim();
+const cleanDetail = (value: any) => {
+  if (value == null) return '';
+  const text = String(value).trim();
+  return text && text !== 'null' && text !== 'undefined' ? text : '';
+};
 
-const parseEquipments = (raw: any) => {
+const equipLabel = (eq: any) => {
+  const type = cleanDetail(eq?.type);
+  const rest = cleanDetail(eq?.name || eq?.model || eq?.number || eq?.code);
+  if (type && rest) {
+    const typeLower = type.toLowerCase();
+    const restLower = rest.toLowerCase();
+    if (restLower === typeLower || restLower.startsWith(`${typeLower} `)) return rest;
+    return `${type} ${rest}`;
+  }
+  return type || rest;
+};
+
+const asList = (raw: any) => {
   let list = raw;
   if (typeof list === 'string') {
     try { list = JSON.parse(list); } catch { list = []; }
   }
   if (!Array.isArray(list)) return [];
-  return list.filter((eq) => eq && (eq.id || eq.model || eq.name || eq.number || eq.type));
+  return list.filter((item) => item && typeof item === 'object');
+};
+
+const parseEquipments = (raw: any) => asList(raw);
+
+const detailYear = (value: any) => {
+  const text = cleanDetail(value);
+  const match = /^(\d{4})(?:-\d{2}-\d{2}|T)/.exec(text);
+  return match ? match[1] : text;
+};
+
+const deviceFacts = (item: any) => [
+  ['Код', item?.code],
+  ['Номер', item?.number],
+  ['Модель', item?.model],
+  ['Тип', item?.type],
+  ['Год выпуска', detailYear(item?.release_year)],
+]
+  .map(([label, value]) => ({ label, value: cleanDetail(value) }))
+  .filter((row) => row.value);
+
+const isLicAccount = (res: any) => {
+  const data = res?.data;
+  return Boolean(res?.ok && data && typeof data === 'object' && (data.code != null || data.id != null || Array.isArray(data.equipments)));
 };
 
 const toWorkPayload = (row: any) => ({
@@ -80,32 +120,37 @@ const toWorkPayload = (row: any) => ({
   work_id: String(row.work_id || ''),
   work: String(row.work || ''),
   equipment: String(row.equipment || ''),
+  counter_id: String(row.counter_id || ''),
+  counter: String(row.counter || ''),
   amount: Number(row.amount) || 1,
   price: Number(row.price) || 0,
   sum: Number(row.sum) || 0,
   sum_vat: Number(row.sum_vat) || 0,
 });
 
-const makeWorkRow = (eq: any, workType?: WorkType | null) => {
-  const amount = Number(eq.amount) > 0 ? Number(eq.amount) : 1;
-  const basePrice = 0;
-  const price = Number(workType?.price) || 0;
+const makeWorkRow = (item: any, workType?: WorkType | null) => {
+  const amount = Number(item.amount) > 0 ? Number(item.amount) : 1;
+  const price = Number(workType?.price) || Number(item.price) || 0;
   const sum = Math.round(amount * price * 100) / 100;
   const id = newWorkId();
   return {
     id,
     rowKey: id,
-    equip_id: String(eq.id || eq.equip_id || ''),
-    work_id: workType?.id || '',
-    work: workType?.name || '',
-    equipment: equipLabel(eq),
+    equip_id: String(item.id || item.equip_id || ''),
+    counter_id: '',
+    work_id: workType?.id || String(item.work_id || ''),
+    work: workType?.name || String(item.work || ''),
+    equipment: equipLabel(item),
+    counter: '',
     amount,
     price,
-    basePrice,
+    basePrice: price,
     sum,
     sum_vat: vatFromSum(sum),
   };
 };
+
+const rowsFromAccount = (equipments: any[]) => equipments.map((item) => makeWorkRow(item));
 
 const matchesQuery = (query: string, ...parts: any[]) => {
   const q = query.toLowerCase().trim();
@@ -141,6 +186,8 @@ const mapInvoiceWorks = (raw: any) => {
       work_id: String(w.work_id || ''),
       work: String(w.work || ''),
       equipment: String(w.equipment || '').trim(),
+      counter_id: String(w.counter_id || ''),
+      counter: String(w.counter || '').trim(),
       amount,
       price,
       basePrice: price,
@@ -224,17 +271,21 @@ export default function CreateInvoiceModal({
   const [searchText, setSearchText] = useState('');
   const [invoiceWorks, setInvoiceWorks] = useState<any[]>([]);
   const [accountEquipments, setAccountEquipments] = useState<any[]>([]);
+  const [deviceDetail, setDeviceDetail] = useState<{ item: any } | null>(null);
+  const [equipmentsLoading, setEquipmentsLoading] = useState(false);
   const [openWorkId, setOpenWorkId] = useState('');
   const [priceListOpen, setPriceListOpen] = useState(false);
   const [priceSearch, setPriceSearch] = useState('');
 
   const selectedExecutor = useMemo(
-    () => workers.find((w: any) => String(w.id) === executorId),
+    () => workers.find((w: any) => sameGuid(String(w.id), executorId)),
     [executorId, workers]
   );
+  const executorName = selectedExecutor?.name?.trim()
+    || (executorId ? invoiceExecutor({ executor: executorId, worker: invoice?.worker }, workers).name : '');
 
   const selectedWorkKind = useMemo(() => {
-    const fromList = workKinds.find((w) => String(w.id) === workKindId);
+    const fromList = workKinds.find((w) => sameGuid(String(w.id), workKindId));
     if (fromList) return fromList;
     if (workKindId && workKindName) return { id: workKindId, name: workKindName };
     return null;
@@ -273,6 +324,8 @@ export default function CreateInvoiceModal({
     setSearchText('');
     setInvoiceWorks([]);
     setAccountEquipments([]);
+    setDeviceDetail(null);
+    setEquipmentsLoading(false);
     setOpenWorkId('');
     setPriceListOpen(false);
     setPriceSearch('');
@@ -312,18 +365,12 @@ export default function CreateInvoiceModal({
     setComment(String(inv.comment || inv.complete_text || inv.Комментарий || '').trim());
     setPlanDate(toDateInputValue(inv.plan_date));
     setCompleteDate(toDateInputValue(inv.complete_date));
-    setExecutorId(String(inv.executor || inv.worker?.id || '').trim());
+    const linkedExecutor = invoiceExecutor(inv);
+    setExecutorId(linkedExecutor.id || linkedExecutor.name);
     setWorkKindId(kindId);
     setWorkKindName(kindName);
     setStatus(String(inv.status || inv.Статус || 'Новый'));
-    const rows = mapInvoiceWorks(inv.works);
-    const listedEquipment = parseEquipments(inv.equipments);
-    const linkedEquipment = rows.filter((row) => row.equip_id || row.equipment)
-      .map((row) => ({ id: row.equip_id, model: row.equipment }));
-    setAccountEquipments(listedEquipment.length ? listedEquipment : linkedEquipment.filter(
-      (eq, index, all) => all.findIndex((item) => String(item.id) === String(eq.id) && item.model === eq.model) === index
-    ));
-    setInvoiceWorks(rows);
+    setInvoiceWorks(mapInvoiceWorks(inv.works));
     setActivePage('header');
     setExecutorOpen(false);
     setWorkKindOpen(false);
@@ -331,6 +378,7 @@ export default function CreateInvoiceModal({
     setOpenWorkId('');
     setPriceListOpen(false);
     setPriceSearch('');
+    setDeviceDetail(null);
   };
 
   useEffect(() => {
@@ -340,7 +388,49 @@ export default function CreateInvoiceModal({
     } else {
       reset();
     }
-  }, [isOpen, invoice?.id, invoice?.Ссылка]);
+  }, [isOpen, invoice?.id, invoice?.Ссылка, invoice?.lic_id, invoice?.Lic_id, invoice?.works]);
+
+  useEffect(() => {
+    if (!isOpen || !token) return;
+    const codes = [...new Set(
+      [invoice?.lic, invoice?.ЛС, invoice?.lic_id, invoice?.Lic_id]
+        .map((value) => String(value || '').trim())
+        .filter(Boolean)
+    )];
+    if (!codes.length) {
+      setAccountEquipments([]);
+      setDeviceDetail(null);
+      setEquipmentsLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setEquipmentsLoading(true);
+    void (async () => {
+      for (const code of codes) {
+        try {
+          const res = await getLic(token, code);
+          if (cancelled) return;
+          if (!isLicAccount(res)) continue;
+          const equipments = parseEquipments(res.data?.equipments);
+          setAccountEquipments(equipments);
+          setInvoiceWorks((rows) => (rows.length ? rows : rowsFromAccount(equipments)));
+          return;
+        } catch {
+          if (cancelled) return;
+        }
+      }
+      if (!cancelled) {
+        setAccountEquipments([]);
+        setDeviceDetail(null);
+      }
+    })().finally(() => {
+      if (!cancelled) setEquipmentsLoading(false);
+    });
+    return () => {
+      cancelled = true;
+      setEquipmentsLoading(false);
+    };
+  }, [isOpen, token, invoice?.id, invoice?.Ссылка, invoice?.lic, invoice?.ЛС, invoice?.lic_id, invoice?.Lic_id]);
 
   useEffect(() => {
     if (!isOpen || !token) return;
@@ -349,7 +439,7 @@ export default function CreateInvoiceModal({
 
   useEffect(() => {
     if (!workKindId || workKindName) return;
-    const found = workKinds.find((w) => String(w.id) === workKindId);
+    const found = workKinds.find((w) => sameGuid(String(w.id), workKindId));
     if (found?.name) setWorkKindName(found.name);
   }, [workKinds, workKindId, workKindName]);
 
@@ -419,9 +509,21 @@ export default function CreateInvoiceModal({
   const closeAll = () => {
     if (savingRef.current) return;
     setPickLicOpen(false);
+    setDeviceDetail(null);
     setLoading(false);
     onClose();
   };
+
+  useEffect(() => {
+    if (!deviceDetail) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      setDeviceDetail(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [deviceDetail]);
 
   const applyLicData = (licId: string, licCode: string, data: {
     applicant?: string;
@@ -436,9 +538,9 @@ export default function CreateInvoiceModal({
     if (applicantName) setApplicant(applicantName);
     if (licAddress) applyAddress(licAddress, 0, 0, undefined, true);
     if (data.phone) setPhone(String(data.phone));
-    const list = parseEquipments(data.equipments || []);
-    setAccountEquipments(list);
-    setInvoiceWorks([]);
+    const equipments = parseEquipments(data.equipments);
+    setAccountEquipments(equipments);
+    setInvoiceWorks(rowsFromAccount(equipments));
     setOpenWorkId('');
     setPriceListOpen(false);
     setPriceSearch('');
@@ -475,6 +577,7 @@ export default function CreateInvoiceModal({
       toast.success('Лицевой счет выбран');
     };
 
+    setEquipmentsLoading(true);
     void getLic(token, licCode)
       .then((res) => {
         const data = res.data;
@@ -493,7 +596,8 @@ export default function CreateInvoiceModal({
       })
       .catch(() => {
         finishPick({ applicant: pickedApplicant, address: pickedAddress });
-      });
+      })
+      .finally(() => setEquipmentsLoading(false));
   };
 
   const focusInvalid = (field: string, page: 'header' | 'works' = 'header') => {
@@ -536,6 +640,8 @@ export default function CreateInvoiceModal({
       ? invoiceId
       : ((crypto as any)?.randomUUID ? (crypto as any).randomUUID() : String(Date.now()));
 
+    const executorIsGuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(executorId.replace(/[{}]/g, ''));
+    const savedExecutorId = selectedExecutor?.id || (executorIsGuid ? executorId : '');
     const invoiceDraft = {
       id,
       lic_id: lic.id,
@@ -552,7 +658,7 @@ export default function CreateInvoiceModal({
       plan_date: fromDateInputValue(planDate),
       complete_date: fromDateInputValue(completeDate),
       status: status || 'Новый',
-      executor: selectedExecutor?.id || '',
+      executor: savedExecutorId,
       work_type_id: selectedWorkKind?.id || workKindId || '',
       work_type: selectedWorkKind?.name || workKindName || '',
       serv_id: selectedWorkKind?.id || workKindId || '',
@@ -563,7 +669,7 @@ export default function CreateInvoiceModal({
     setLoading(true);
     try {
       const res = await saveInvoice(invoiceDraft, token, {
-        executor: selectedExecutor?.id || null,
+        executor: savedExecutorId || null,
         description: description.trim(),
         comment: comment.trim(),
         address: address.trim(),
@@ -579,6 +685,28 @@ export default function CreateInvoiceModal({
       });
 
       if (res?.success) {
+        useInvoicesStore.getState().updateItem({
+          id,
+          lic_id: lic.id,
+          works: worksPayload,
+          applicant: invoiceDraft.applicant,
+          phone: invoiceDraft.phone,
+          address: invoiceDraft.address,
+          lat: invoiceDraft.lat,
+          lon: invoiceDraft.lon,
+          lic: invoiceDraft.lic,
+          description: invoiceDraft.description,
+          comment: invoiceDraft.comment,
+          plan_date: invoiceDraft.plan_date,
+          complete_date: invoiceDraft.complete_date,
+          status: invoiceDraft.status,
+          executor: invoiceDraft.executor || (executorId ? invoice?.executor : ''),
+          worker: selectedExecutor
+            ? { id: selectedExecutor.id, name: selectedExecutor.name, role: selectedExecutor.role }
+            : (executorId ? invoice?.worker : null),
+          work_type_id: invoiceDraft.work_type_id,
+          work_type: invoiceDraft.work_type,
+        });
         toast.success(res?.message || 'Данные успешно сохранены');
         if (!isEdit) reset();
         savingRef.current = false;
@@ -625,6 +753,7 @@ export default function CreateInvoiceModal({
                   <span>{address || 'Адрес не указан'}</span>
                   {planDate && <span>Срок: {formatDeadline(planDate)}</span>}
                   {invoiceDate && <span>Создана: {formatDeadline(invoiceDate)}</span>}
+                  {executorName && <span>Исполнитель: {executorName}</span>}
                 </div>
               ) : <div className="create-invoice-modal__subtitle stng-header-context">Создание новой рабочей заявки</div>}
             </div>
@@ -767,7 +896,7 @@ export default function CreateInvoiceModal({
                   <div className="newInvoiceField newInvoiceSelect">
                     <span>Исполнитель <em>необязательно</em></span>
                     <button type="button" className="newInvoicePicker" onClick={() => { setExecutorOpen((value) => !value); setWorkKindOpen(false); }} aria-expanded={executorOpen}>
-                      <strong>{selectedExecutor?.name || (executorId ? invoice?.worker?.name : '') || 'Не назначать'}</strong>
+                      <strong>{executorName || 'Не назначать'}</strong>
                       <IonIcon icon={chevronDownOutline} aria-hidden="true" />
                     </button>
                     {executorOpen && <div className="newInvoiceOptions">
@@ -904,7 +1033,7 @@ export default function CreateInvoiceModal({
                   <div className="newInvoiceField newInvoiceSelect">
                     <span>Сотрудник <em>необязательно</em></span>
                     <button type="button" className="newInvoicePicker" onClick={() => { setExecutorOpen((value) => !value); setWorkKindOpen(false); }} aria-expanded={executorOpen}>
-                      <strong>{selectedExecutor?.name || 'Не назначать'}</strong>
+                      <strong>{executorName || 'Не назначать'}</strong>
                       <IonIcon icon={chevronDownOutline} aria-hidden="true" />
                     </button>
                     {executorOpen && <div className="newInvoiceOptions">
@@ -950,24 +1079,36 @@ export default function CreateInvoiceModal({
                   </button>
                 </div>
 
-                <section className="worksEquipment" aria-labelledby="works-equipment-heading">
-                  <div className="worksSectionHeading">
-                    <h3 id="works-equipment-heading">Оборудование абонента</h3>
-                    <span>{accountEquipments.length}</span>
-                  </div>
-                  {accountEquipments.length > 0 ? (
-                    <div className="worksEquipmentList">
-                      {accountEquipments.map((eq: any, index) => (
-                        <div className="worksEquipmentItem" key={`${String(eq.id || eq.equip_id || 'eq')}#${index}`}>
-                          <IonIcon icon={constructOutline} aria-hidden="true" />
-                          <strong>{equipLabel(eq) || 'Оборудование без названия'}</strong>
-                        </div>
-                      ))}
+                {equipmentsLoading ? (
+                  <p className="worksEquipmentEmpty" role="status">
+                    <IonSpinner name="dots" /> Данные получаются
+                  </p>
+                ) : (
+                  <section className="worksEquipment" aria-labelledby="works-equipment-heading">
+                    <div className="worksSectionHeading">
+                      <h3 id="works-equipment-heading">Оборудование</h3>
+                      <span>{accountEquipments.length}</span>
                     </div>
-                  ) : (
-                    <p className="worksEquipmentEmpty">{lic?.id ? 'Оборудование не найдено. Работу можно добавить без привязки к оборудованию.' : 'Оборудование появится после выбора лицевого счёта.'}</p>
-                  )}
-                </section>
+                    {accountEquipments.length > 0 ? (
+                      <div className="worksEquipmentList">
+                        {accountEquipments.map((eq: any, index) => (
+                          <button
+                            type="button"
+                            className="worksEquipmentItem"
+                            key={`${String(eq.id || eq.equip_id || 'eq')}#${index}`}
+                            onClick={() => setDeviceDetail({ item: eq })}
+                            aria-label={`Данные оборудования: ${equipLabel(eq) || 'Оборудование'}`}
+                          >
+                            <IonIcon icon={constructOutline} aria-hidden="true" />
+                            <strong>{equipLabel(eq) || 'Оборудование'}</strong>
+                          </button>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="worksEquipmentEmpty">{lic?.id ? 'Оборудований не найдено' : 'Оборудование появится после выбора лицевого счёта.'}</p>
+                    )}
+                  </section>
+                )}
 
                 <section className="worksRowsSection" aria-labelledby="works-rows-heading">
                   <div className="worksSectionHeading">
@@ -985,7 +1126,7 @@ export default function CreateInvoiceModal({
                     <div className="worksRows">
                       {invoiceWorks.map((row, index) => {
                         const isOpenRow = openWorkId === row.rowKey && priceListOpen;
-                        const equipment = accountEquipments.find((eq: any) => String(eq.id || eq.equip_id || '') === String(row.equip_id || ''));
+                        const equipmentListId = `work-equipment-list-${row.rowKey}`;
                         return (
                           <article id={`work-row-${row.rowKey}`} key={row.rowKey} className={`worksRow ${row.work_id ? 'worksRowReady' : 'worksRowPending'}`}>
                             <div className="worksRowHeader">
@@ -1019,16 +1160,32 @@ export default function CreateInvoiceModal({
                                 </div>}
                               </div>
                               <div className="worksRowEquipment">
-                                <span className="worksControlLabel">Оборудование</span>
-                                {accountEquipments.length > 1 ? (
-                                  <select value={String(row.equip_id || '')} aria-label={`Оборудование для работы ${index + 1}`} onChange={(e) => {
-                                    const selected = accountEquipments.find((eq: any) => String(eq.id || eq.equip_id || '') === e.target.value);
-                                    patchWork(row.rowKey, { equip_id: e.target.value, equipment: selected ? equipLabel(selected) : '' });
-                                  }}>
-                                    <option value="">Без оборудования</option>
-                                    {accountEquipments.map((eq: any, eqIndex) => <option key={`${String(eq.id || eq.equip_id || 'eq')}#${eqIndex}`} value={String(eq.id || eq.equip_id || '')}>{equipLabel(eq) || 'Оборудование без названия'}</option>)}
-                                  </select>
-                                ) : <div className="worksEquipmentValue">{equipment ? equipLabel(equipment) : row.equipment || 'Без оборудования'}</div>}
+                                <label className="worksControlLabel" htmlFor={`work-equipment-${row.rowKey}`}>Оборудование</label>
+                                <input
+                                  id={`work-equipment-${row.rowKey}`}
+                                  type="text"
+                                  list={accountEquipments.length ? equipmentListId : undefined}
+                                  value={row.equipment || row.counter || ''}
+                                  placeholder="Без оборудования"
+                                  aria-label={`Оборудование для работы ${index + 1}`}
+                                  onChange={(e) => {
+                                    const text = e.target.value;
+                                    const selected = accountEquipments.find((eq: any) => (equipLabel(eq) || 'Оборудование') === text.trim());
+                                    patchWork(row.rowKey, {
+                                      equipment: text,
+                                      counter: '',
+                                      equip_id: selected ? String(selected.id || selected.equip_id || '') : '',
+                                      counter_id: '',
+                                    });
+                                  }}
+                                />
+                                {accountEquipments.length > 0 && (
+                                  <datalist id={equipmentListId}>
+                                    {accountEquipments.map((eq: any, eqIndex) => (
+                                      <option key={`${String(eq.id || eq.equip_id || 'eq')}#${eqIndex}`} value={equipLabel(eq) || 'Оборудование'} />
+                                    ))}
+                                  </datalist>
+                                )}
                               </div>
                               <label className="worksRowQuantity">
                                 <span className="worksControlLabel">Количество</span>
@@ -1079,6 +1236,40 @@ export default function CreateInvoiceModal({
           </div>
         </div>
       </div>
+
+      {deviceDetail && (
+        <div className="deviceDetailOverlay" onClick={() => setDeviceDetail(null)}>
+          <div
+            className="deviceDetail"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="device-detail-title"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="deviceDetailHead">
+              <div>
+                <p>Оборудование</p>
+                <h2 id="device-detail-title">{equipLabel(deviceDetail.item) || 'Оборудование'}</h2>
+              </div>
+              <button type="button" className="close-btn stng-header-close" onClick={() => setDeviceDetail(null)} aria-label="Закрыть карточку">
+                <IonIcon icon={closeOutline} />
+              </button>
+            </div>
+            {deviceFacts(deviceDetail.item).length > 0 ? (
+              <dl className="deviceDetailFacts">
+                {deviceFacts(deviceDetail.item).map((fact) => (
+                  <div key={fact.label}>
+                    <dt>{fact.label}</dt>
+                    <dd>{fact.value}</dd>
+                  </div>
+                ))}
+              </dl>
+            ) : (
+              <p className="deviceDetailEmpty">Других данных в карточке счёта нет.</p>
+            )}
+          </div>
+        </div>
+      )}
 
       <FindLics
         isOpen={pickLicOpen}

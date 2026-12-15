@@ -11,7 +11,7 @@ import {
 import { LicForm } from '../../Lics/components/LicsForm';
 import { useToken } from '../../../Store/loginStore';
 import { useWorkers } from '../../../Store/navigationStore';
-import { useInvoices } from '../../../Store/invoiceStore';
+import { invoiceKey, sameInvoice, useInvoices } from '../../../Store/invoiceStore';
 import { getLic, isApiOk } from '../../../Store/api';
 import { useToast } from '../../Toast';
 import { formatDate } from '../../../utils/format';
@@ -42,12 +42,10 @@ export const InvoiceView: React.FC<InvoiceModalProps> = ({
   const { workers }                         = useWorkers();
   const { data: invoices, assignWorker }    = useInvoices();
   const toast                               = useToast();
-  const currentInvoiceId                    = useRef(invoice?.id);
+  const currentInvoiceId                    = useRef(invoiceKey(invoice));
 
   const safeInvoice                         = useMemo(() => {
-    const fromStore = invoices.find(
-      (inv: any) => inv.id === invoice?.id || inv.Ссылка === invoice?.id
-    );
+    const fromStore = invoices.find((inv: any) => sameInvoice(inv, invoice));
     return (fromStore || invoice) as any;
   }, [invoices, invoice]);
   const works: InvoiceWork[]                = Array.isArray(safeInvoice.works) ? safeInvoice.works : [];
@@ -64,14 +62,15 @@ export const InvoiceView: React.FC<InvoiceModalProps> = ({
   );
   const executorName                        = selectedWorker?.name || (executorId ? executorId : 'Не назначен');
 
+  const openedKey = invoiceKey(invoice);
   useEffect(() => {
-    if (invoice?.id && invoice.id !== currentInvoiceId.current) {
-      currentInvoiceId.current = invoice.id;
+    if (openedKey && openedKey !== currentInvoiceId.current) {
+      currentInvoiceId.current = openedKey;
       setLicData(null);
       setIsViewingLic(false);
       setExecutorOpen(false);
     }
-  }, [invoice?.id]);
+  }, [openedKey]);
 
   useEffect(() => {
     if (!isOpen) {
@@ -136,7 +135,7 @@ export const InvoiceView: React.FC<InvoiceModalProps> = ({
 
     setExecutorSaving(true);
     try {
-      const res = await assignWorker(token, safeInvoice.id, worker);
+      const res = await assignWorker(token, safeInvoice.id, worker, safeInvoice.lic_id);
       if (res?.success || isApiOk(res)) {
         toast.success(res?.message || 'Исполнитель назначен');
         setExecutorOpen(false);

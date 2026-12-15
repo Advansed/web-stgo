@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import './Maps.css';
 import { Invoice } from '../Invoices/components/InvoiceList/InvoiceItem';
 import { invoiceAddress, invoiceStatus, isInvoiceOverdue } from '../Invoices/invoicePresentation';
+import { invoiceKey } from '../../Store/invoiceStore';
 
 const YANDEX_MAP_API_KEY = import.meta.env.VITE_YANDEX_MAPS_KEY || 'f2f0a250-d1db-4754-a195-c4a7c1ba6602';
 const SCRIPT_ID = 'stng-yandex-maps-api';
@@ -45,7 +46,6 @@ interface MapProps {
   retryRequest?: number;
 }
 
-const invoiceId = (invoice: Invoice) => String(invoice.id || (invoice as any).Ссылка || '');
 const validCoords = (latValue: unknown, lonValue: unknown): number[] | null => {
   if (latValue === null || latValue === undefined || latValue === '' || lonValue === null || lonValue === undefined || lonValue === '') return null;
   const lat = Number(latValue);
@@ -223,7 +223,7 @@ const MapComponent: React.FC<MapProps> = ({
     const publish = () => metricsRef.current?.({ ...metrics });
     const addMarker = (invoice: Invoice, coords: number[]) => {
       if (generation !== generationRef.current) return;
-      const id = invoiceId(invoice);
+      const id = invoiceKey(invoice);
       const selected = id === selectedIdRef.current;
       const placemark = new ymaps.Placemark(coords, {
         hintContent: `Заявка №${invoice.number || 'без номера'} · ${invoiceStatus(invoice).label}`,
@@ -301,7 +301,7 @@ const MapComponent: React.FC<MapProps> = ({
     selectedIdRef.current = selectedId;
     const today = new Date().toLocaleDateString('sv-SE');
     placemarksRef.current.forEach((placemark, id) => {
-      const invoice = invoicesRef.current.find((item) => invoiceId(item) === id);
+      const invoice = invoicesRef.current.find((item) => invoiceKey(item) === id);
       if (!invoice) return;
       const active = id === selectedId;
       placemark.options.set('iconImageHref', markerIcon(invoice, active, today));

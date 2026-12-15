@@ -1,4 +1,4 @@
-export type InvoiceFilter = 'all' | 'open' | 'overdue' | 'completed';
+export type InvoiceFilter = 'new' | 'work' | 'completed' | 'other';
 export type InvoiceTone = 'neutral' | 'new' | 'assigned' | 'work' | 'hold' | 'success';
 
 const OPEN = new Set(['новый', 'новая', 'назначен', 'назначена', 'в работе', 'отложен', 'отложена']);
@@ -56,17 +56,45 @@ export const matchesInvoiceSearch = (invoice: any, query: string): boolean => {
   return words.every((word) => text.includes(word));
 };
 
-export const matchesInvoiceFilter = (invoice: any, filter: InvoiceFilter, today: string): boolean => {
-  if (filter === 'all') return true;
-  if (filter === 'open') return invoiceStatus(invoice).open;
-  if (filter === 'completed') return invoiceStatus(invoice).completed;
-  return isInvoiceOverdue(invoice, today);
+const NEW_STATUS = new Set(['новый', 'новая']);
+const WORK_STATUS = new Set(['назначен', 'назначена', 'в работе']);
+const DONE_STATUS = new Set(['завершен', 'завершён', 'завершено', 'завершена']);
+
+export const invoiceGroup = (invoice: any): InvoiceFilter => {
+  const key = String(invoice.status || invoice.Статус || '').trim().toLocaleLowerCase('ru-RU');
+  if (NEW_STATUS.has(key)) return 'new';
+  if (WORK_STATUS.has(key)) return 'work';
+  if (DONE_STATUS.has(key)) return 'completed';
+  return 'other';
 };
+
+export const matchesInvoiceFilter = (invoice: any, filter: InvoiceFilter, _today: string): boolean =>
+  invoiceGroup(invoice) === filter;
 
 const sameText = (left: unknown, right: unknown) => {
   const a = String(left || '').trim();
   const b = String(right || '').trim();
   return !!a && !!b && a.localeCompare(b, 'ru-RU', { sensitivity: 'accent' }) === 0;
+};
+
+const guidKey = (value: unknown) => String(value || '').replace(/[{}]/g, '').trim().toLowerCase();
+
+const NIL_GUID = '00000000-0000-0000-0000-000000000000';
+
+export const invoiceExecutor = (
+  invoice: any,
+  workers: Array<{ id?: string; name?: string }> = [],
+): { id: string; name: string } => {
+  const raw = String(invoice?.executor || invoice?.worker?.id || '').replace(/[{}]/g, '').trim();
+  const storedName = String(invoice?.worker?.name || '').trim();
+  if (!raw || guidKey(raw) === NIL_GUID) return { id: '', name: storedName };
+  if (!/^[0-9a-f-]{36}$/i.test(raw)) {
+    const byName = workers.find((worker) => sameText(worker?.name, raw));
+    return { id: String(byName?.id || ''), name: String(byName?.name || raw).trim() };
+  }
+  const key = guidKey(raw);
+  const match = workers.find((worker) => guidKey(worker?.id) === key);
+  return { id: String(match?.id || raw), name: String(match?.name || storedName).trim() };
 };
 
 export const matchesInvoiceWorker = (invoice: any, worker: { id?: string; name?: string } | null): boolean => {

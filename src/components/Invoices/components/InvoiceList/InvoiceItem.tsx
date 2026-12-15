@@ -1,7 +1,8 @@
 import React from 'react';
 import { IonIcon } from '@ionic/react';
 import { alertCircleOutline, arrowForwardOutline, calendarOutline, locationOutline, personOutline } from 'ionicons/icons';
-import { formatDeadline, invoiceAddress, invoiceStatus, isInvoiceOverdue } from '../../invoicePresentation';
+import { formatDeadline, invoiceAddress, invoiceExecutor, invoiceStatus, isInvoiceOverdue } from '../../invoicePresentation';
+import { useWorkers } from '../../../../Store/navigationStore';
 import styles from './InvoiceItem.module.css';
 
 export interface InvoiceWork {
@@ -47,12 +48,13 @@ interface InvoiceItemProps {
 }
 
 const InvoiceItem: React.FC<InvoiceItemProps> = ({ invoice, onSelect, isSelected, today }) => {
+  const { workers } = useWorkers();
   const status = invoiceStatus(invoice);
   const overdue = isInvoiceOverdue(invoice, today);
   const number = String(invoice.number || (invoice as any).Номер || 'Без номера');
   const address = invoiceAddress(invoice);
   const description = String(invoice.description || invoice.service || '').trim();
-  const worker = invoice.worker?.name?.trim();
+  const worker = invoiceExecutor(invoice, workers).name;
 
   return (
     <button
